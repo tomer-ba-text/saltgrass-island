@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Saltgrass Island</title>
-<meta name="description" content="A small 3D island you can walk around in your browser. Find the lighthouse, the standing stones, the cabin and the beached boat before dark.">
+<meta name="description" content="A small 3D island you can walk around in your browser, together with whoever else is there. Find the lighthouse, the standing stones, the cabin and the beached boat before dark.">
 <meta name="claude:search" content="Saltgrass Island is a small 3D island you explore on foot in first person. Walk with WASD or the arrow keys, look with the mouse, and find the lighthouse, the standing stones, the cabin and the beached boat while the afternoon turns to night. Low-poly hills, golden grass, a calm sea and a slow day and night cycle. A walking simulator or exploration game.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -40,6 +40,8 @@ body.drag #view { cursor: grab; }
 #mark .name { font-family: var(--display); font-style: italic; font-weight: 600; font-size: 26px; letter-spacing: 0.01em; }
 #mark .read { display: flex; gap: 14px; font-size: 15px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); font-variant-numeric: tabular-nums; }
 #mark .read b { color: var(--paper); font-weight: 500; }
+#crowd { position: absolute; right: 20px; top: 21px; font-size: 15px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); font-variant-numeric: tabular-nums; }
+#crowd b { color: var(--paper); font-weight: 500; }
 #compass { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); }
 #keys {
   position: absolute; left: 20px; bottom: 16px; display: flex; flex-wrap: wrap; gap: 4px 16px; max-width: calc(100% - 40px);
@@ -77,6 +79,12 @@ button {
 button:hover { background: #f0bd66; }
 button:focus-visible { outline: 2px solid var(--paper); outline-offset: 3px; }
 .how { font-size: 14px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); }
+.who { display: grid; grid-template-columns: auto 1fr; gap: 14px; align-items: baseline; margin-top: -14px; padding: 6px 0; border-bottom: 1px solid var(--rule); cursor: text; }
+.who span { font-size: 15px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--dim); }
+.who input { min-width: 0; width: 100%; padding: 0; border: 0; outline: 0; background: none; color: var(--paper); font: italic 500 21px/1.2 var(--display); text-align: right; }
+.who input::placeholder { color: var(--dim); opacity: 1; }
+.who:focus-within { border-bottom-color: var(--brass); }
+#card #crowdline { font-size: 15px; letter-spacing: 0.02em; }
 #resume { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); }
 @media (max-width: 620px) {
   #compass { top: 62px; }
@@ -94,6 +102,7 @@ button:focus-visible { outline: 2px solid var(--paper); outline-offset: 3px; }
     <span class="name">Saltgrass Island</span>
     <span class="read"><b id="clock">15:00</b><span id="elev">1 m above sea</span><span id="found">0 of 4 found</span></span>
   </div>
+  <div id="crowd"></div>
   <canvas id="compass" aria-hidden="true"></canvas>
   <div id="keys"></div>
 </div>
@@ -103,6 +112,8 @@ button:focus-visible { outline: 2px solid var(--paper); outline-offset: 3px; }
   <h1 id="title">Saltgrass Island</h1>
   <p id="lead">You are standing at the end of the pier. It is mid afternoon and the light will not last. Four places are worth the walk.</p>
   <ol id="dest"></ol>
+  <label class="who" for="name"><span>Your name</span><input id="name" type="text" maxlength="18" autocomplete="off" autocapitalize="words" spellcheck="false"></label>
+  <p id="crowdline" role="status"></p>
   <div class="go">
     <button id="start" type="button">Start walking</button>
     <span class="how">WASD to walk, mouse to look</span>
@@ -117,9 +128,9 @@ button:focus-visible { outline: 2px solid var(--paper); outline-offset: 3px; }
 const T = window.THREE;
 const $ = (id) => document.getElementById(id);
 const card = $('card'), hud = $('hud'), toastEl = $('toast'), resumeBtn = $('resume'), startBtn = $('start');
-const keysEl = $('keys'), canvas = $('view');
+const keysEl = $('keys'), canvas = $('view'), nameEl = $('name'), crowdEl = $('crowd'), crowdLine = $('crowdline');
 
-function fail(msg) { $('lead').textContent = msg; startBtn.hidden = true; $('dest').hidden = true; }
+function fail(msg) { $('lead').textContent = msg; startBtn.hidden = true; $('dest').hidden = true; nameEl.parentNode.hidden = true; crowdLine.hidden = true; }
 if (!T) { fail('The 3D library did not load. Check your connection and reload the page.'); return; }
 
 // ------------------------------------------------------------------ small maths
@@ -128,6 +139,7 @@ const rnd = mulberry32(20261230);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const turn = (a) => Math.atan2(Math.sin(a), Math.cos(a)), noop = () => {};
 function hash2(ix, iz) { let h = (Math.imul(ix, 374761393) + Math.imul(iz, 668265263)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
 function vnoise(x, z) {
   const ix = Math.floor(x), iz = Math.floor(z), fx = x - ix, fz = z - iz;
@@ -623,7 +635,9 @@ const flies = (function () {
 })();
 
 // ------------------------------------------------------------------ you
-const pl = { x: pier.x0 + pier.ax * (pier.len - 3.5), z: pier.z0 + pier.az * (pier.len - 3.5), y: pier.y, vx: 0, vy: 0, vz: 0, yaw: Math.atan2(pier.ax, pier.az), pitch: -0.04, ground: true, eyeY: pier.y + 1.7, step: 0 };
+// Each walker starts on a slightly different plank, so two people who arrive together do not stand inside each other.
+const spawnU = pier.len - 3.5 - Math.random() * 5, spawnV = (Math.random() - 0.5) * 1.6;
+const pl = { x: pier.x0 + pier.ax * spawnU + pier.az * spawnV, z: pier.z0 + pier.az * spawnU - pier.ax * spawnV, y: pier.y, vx: 0, vy: 0, vz: 0, yaw: Math.atan2(pier.ax, pier.az), pitch: -0.04, ground: true, eyeY: pier.y + 1.7, step: 0 };
 const PLACES = [
   { id: 'light', name: 'The lighthouse', x: P.light.x, z: P.light.z, r: 15 },
   { id: 'stones', name: 'The standing stones', x: P.stones.x, z: P.stones.z, r: 13 },
@@ -631,7 +645,27 @@ const PLACES = [
   { id: 'boat', name: 'The beached boat', x: P.boat.x, z: P.boat.z, r: 7 }
 ];
 const found = {};
-let hour = 15.0, skip = 0, muted = false;
+let hour = 15.0, muted = false;
+
+// ------------------------------------------------------------------ the shared day
+// Everyone on the island sees the same sky. The hour is read off the wall clock, counted from a starting point the walkers agree on.
+// An hour passes in a minute and a half, faster once it is dark, so the table below says how many seconds into the day each hour falls.
+const DAY = (function () {
+  const STEP = 0.02, n = Math.round(24 / STEP), S = new Float64Array(n + 1);
+  for (let i = 0; i < n; i++) {
+    const a = ((i + 0.5) * STEP - 6) / 24 * Math.PI * 2, e = Math.sin(a) * 0.82 / Math.hypot(Math.cos(a), Math.sin(a) * 0.82, Math.sin(a) * 0.57);
+    S[i + 1] = S[i] + STEP * 90 / (1 + 2.2 * smooth(0.06, -0.14, e));
+  }
+  const len = S[n];
+  return {
+    secAt(h) { const f = (((h % 24) + 24) % 24) / STEP, i = Math.min(n - 1, f | 0); return lerp(S[i], S[i + 1], f - i); },
+    hourAt(sec) { const x = ((sec % len) + len) % len; let lo = 0, hi = n; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (S[m] <= x) lo = m; else hi = m; } return (lo + (x - S[lo]) / (S[lo + 1] - S[lo])) * STEP; }
+  };
+})();
+// o: the moment the day began. r: how many times someone has moved the light on. c: when this clock was set. by: who set it.
+let clock = { o: Date.now() - DAY.secAt(15) * 1000, r: 0, c: Date.now(), by: '' };
+const clockHour = () => DAY.hourAt((Date.now() - clock.o) / 1000);
+function setClock(h, shared) { clock = { o: Date.now() - DAY.secAt(h) * 1000, r: clock.r + (shared ? 1 : 0), c: Date.now(), by: shared ? net.name : '' }; publishClock(); }
 const bearingTo = (x, z) => (Math.atan2(x - pl.x, -(z - pl.z)) * 180 / Math.PI + 360) % 360;
 const pad3 = (n) => String(Math.round(n) % 360).padStart(3, '0');
 
@@ -675,7 +709,7 @@ function lockFail() { if (!everLocked) { fallback = true; document.body.classLis
 function lock() { if (fallback) return; try { const p = canvas.requestPointerLock(); if (p && p.catch) p.catch(lockFail); } catch (e) { lockFail(); } }
 const fromP = new T.Vector3(), fromQ = new T.Quaternion(), toQ = new T.Quaternion(), eul = new T.Euler(0, 0, 0, 'YXZ'); let enterT = 0;
 function begin() {
-  if (mode === 'intro') { mode = 'enter'; enterT = 0; fromP.copy(camera.position); fromQ.copy(camera.quaternion); card.hidden = true; hud.hidden = false; sizeCompass(); }
+  if (mode === 'intro') { mode = 'enter'; enterT = 0; fromP.copy(camera.position); fromQ.copy(camera.quaternion); card.hidden = true; hud.hidden = false; sizeCompass(); takeName(); announce(); }
   paused = false; resumeBtn.hidden = true; initAudio(); lock(); canvas.focus();
 }
 startBtn.addEventListener('click', begin); resumeBtn.addEventListener('click', begin);
@@ -702,11 +736,12 @@ canvas.addEventListener('pointermove', (e) => {
 function pointerEnd(e) { if (touch.stick && e.pointerId === touch.stick.id) { touch.stick = null; touch.f = touch.s = 0; } if (touch.look && e.pointerId === touch.look.id) touch.look = null; }
 canvas.addEventListener('pointerup', pointerEnd); canvas.addEventListener('pointercancel', pointerEnd);
 window.addEventListener('keydown', (e) => {
+  if (e.target === nameEl) { if (e.code === 'Enter') begin(); return; }   // typing a name is not walking
   if (e.code === 'Space' || e.code.indexOf('Arrow') === 0) e.preventDefault();
   if (mode === 'intro') { if (e.code === 'Enter') begin(); return; }
   K[e.code] = true;
   if (e.repeat) return;
-  if (e.code === 'KeyT') { skip += 2.5; toast('Later', 'the light moves on'); }
+  if (e.code === 'KeyT') { setClock(clockHour() + 2.5, true); toast('Later', 'the light moves on'); }
   if (e.code === 'KeyM') { muted = !muted; if (master) master.gain.setTargetAtTime(muted ? 0 : 0.7, AC.currentTime, 0.05); toast(muted ? 'Sound off' : 'Sound on'); }
 });
 window.addEventListener('keyup', (e) => { K[e.code] = false; });
@@ -739,6 +774,14 @@ function drawCompass() {
     cx2.beginPath(); cx2.moveTo(x, 1); cx2.lineTo(x + 5, 7); cx2.lineTo(x, 13); cx2.lineTo(x - 5, 7); cx2.closePath(); if (found[L.id]) cx2.fill(); else cx2.stroke();
     if (Math.abs(diff) < 9 && (!nearest || Math.abs(diff) < Math.abs(nearest.diff))) nearest = { L, diff, x };
   }
+  cx2.strokeStyle = '#f3ead9'; cx2.lineWidth = 1.2;
+  for (const w of walkers.values()) {   // other walkers, as a dot in the colour of their coat
+    if (!w.seen) continue;
+    const diff = ((bearingTo(w.x, w.z) - heading + 540) % 360) - 180; if (Math.abs(diff) > span) continue;
+    const x = cw / 2 + diff * ppd; cx2.globalAlpha = Math.pow(1 - Math.abs(diff) / span, 0.5);
+    cx2.fillStyle = COATS[w.coat]; cx2.beginPath(); cx2.arc(x, 7, 4.2, 0, 6.283); cx2.fill(); cx2.stroke();
+    if (Math.abs(diff) < 9 && (!nearest || Math.abs(diff) < Math.abs(nearest.diff))) nearest = { L: w, diff, x };
+  }
   cx2.globalAlpha = 1;
   if (nearest) { cx2.font = 'italic 600 19px "Cormorant Garamond", Georgia, serif'; cx2.fillStyle = '#f3ead9'; cx2.fillText(nearest.L.name + '  ' + Math.round(Math.hypot(nearest.L.x - pl.x, nearest.L.z - pl.z)) + ' m', clamp(nearest.x, 110, cw - 110), 48); }
   cx2.fillStyle = '#f3ead9'; cx2.beginPath(); cx2.moveTo(cw / 2 - 4, ch - 26); cx2.lineTo(cw / 2 + 4, ch - 26); cx2.lineTo(cw / 2, ch - 31); cx2.closePath(); if (!nearest) cx2.fill();
@@ -752,6 +795,197 @@ function fillCard() {
     const li = document.createElement('li'), n = document.createElement('span'), b = document.createElement('span'), d = document.createElement('span');
     n.className = 'n'; b.className = 'b'; d.className = 'd'; n.textContent = L.name + (found[L.id] ? ' (found)' : ''); b.textContent = pad3(bearingTo(L.x, L.z)) + '\u00b0'; d.textContent = Math.round(Math.hypot(L.x - pl.x, L.z - pl.z)) + ' m';
     li.append(n, b, d); ol.append(li);
+  }
+}
+
+// ------------------------------------------------------------------ other walkers
+// Everyone who opens the page joins the same room, and the browsers talk to each other directly. There is no server.
+// Nothing that arrives is trusted: every value is checked before it is used, and names only ever reach the page as plain text.
+const TRYSTERO = 'https://cdn.jsdelivr.net/npm/trystero@0.27.0/+esm', APP_ID = 'tomer-ba-text.github.io/saltgrass-island';
+const QS = new URLSearchParams(location.search), CAP = clamp(parseInt(QS.get('cap'), 10) || 16, 1, 32), MAX_SEEN = 24;
+const COATS = ['#c8553d', '#e0a43a', '#3f8a96', '#7a67a8', '#d8d0bc', '#3f6f5c', '#b9506f', '#4a68ad', '#dd7a3c', '#8a9642'];
+const coatMats = COATS.map((hex) => new T.MeshLambertMaterial({ vertexColors: true, color: hex }));
+const walkers = new Map();   // userId -> walker
+const net = { status: 'wait', lib: null, room: null, who: null, clk: null, pos: null, users: 0, count: 0, shard: 1, base: 'shore', name: '', coat: (Math.random() * COATS.length) | 0, sent: 0, last: [0, 0, 0, 0, 0], greeted: -1e9, joinedAt: 0, fullT: 0, errs: [] };
+try { net.base = decodeURIComponent(location.hash.slice(1)).toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 24) || 'shore'; } catch (e) { /* an odd link, so the common room it is */ }
+const roomName = () => net.base + (net.shard > 1 ? '-' + net.shard : '');
+
+const cleanName = (v) => Array.from(String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, '').replace(/\s+/g, ' ').trim()).slice(0, 18).join('').trim();
+const guestName = ['Salt', 'Grey', 'Quiet', 'Amber', 'Far', 'Slow', 'Pale', 'Tall', 'Soft', 'Wild', 'Lone', 'Early'][(Math.random() * 12) | 0] + ' ' + ['Tern', 'Heron', 'Gull', 'Plover', 'Curlew', 'Otter', 'Seal', 'Petrel', 'Wren', 'Hare', 'Moth', 'Finch'][(Math.random() * 12) | 0];
+let storedName = ''; try { storedName = cleanName(localStorage.getItem('saltgrass.name')); } catch (e) { /* storage is closed here */ }
+function takeName() {
+  const typed = cleanName(nameEl.value); net.name = typed || guestName;
+  if (typed) { try { localStorage.setItem('saltgrass.name', typed); } catch (e) { /* the name still works for this visit */ } }
+}
+
+// A walker: coat, pack, hat and a lantern. Built facing north, feet at the origin, about 1.8 m to the top of the hat.
+const walkerGeo = (function () {
+  // one shade per face, like everything else here, but without touching the dice the island itself was rolled with
+  const paint = (geo, hex, k) => {
+    const g = geo.index ? geo.toNonIndexed() : geo, n = g.attributes.position.count, out = new Float32Array(n * 3), c = col(hex);
+    for (let i = 0; i < n; i += 3) { const sh = (k || 1) * (0.93 + hash2(i * 7 + n, n) * 0.14); for (let q = 0; q < 3; q++) { out[(i + q) * 3] = c.r * sh; out[(i + q) * 3 + 1] = c.g * sh; out[(i + q) * 3 + 2] = c.b * sh; } }
+    g.setAttribute('color', new T.BufferAttribute(out, 3)); return g;
+  };
+  return {
+    // white parts take the colour of the coat; k darkens them
+    body: merge([paint(new T.CylinderGeometry(0.19, 0.28, 0.74, 6).translate(0, 1.17, 0), '#ffffff'), paint(new T.BoxGeometry(0.3, 0.4, 0.17).translate(0, 1.2, 0.27), '#ffffff', 0.42)]),
+    arm: merge([paint(new T.BoxGeometry(0.1, 0.6, 0.11).translate(0, -0.3, 0), '#ffffff', 0.8)]),
+    hat: merge([paint(new T.CylinderGeometry(0.31, 0.33, 0.035, 8).translate(0, 0.33, 0), '#ffffff', 0.5), paint(new T.CylinderGeometry(0.13, 0.19, 0.18, 6).translate(0, 0.43, 0), '#ffffff', 0.5)]),
+    leg: merge([paint(new T.BoxGeometry(0.15, 0.74, 0.17).translate(0, -0.37, 0), '#3d4350'), paint(new T.BoxGeometry(0.17, 0.12, 0.25).translate(0, -0.78, -0.03), '#2a2420')]),
+    head: merge([paint(rough(new T.IcosahedronGeometry(0.18, 0), 0.015).translate(0, 0.18, 0), '#e9dcc5')]),
+    lamp: new T.BoxGeometry(0.1, 0.15, 0.1)
+  };
+})();
+const glowMat = (function () {
+  const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'), g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(255,224,170,1)'); g.addColorStop(0.22, 'rgba(255,190,110,0.5)'); g.addColorStop(1, 'rgba(255,170,90,0)'); x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+  const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace;
+  return new T.SpriteMaterial({ map: t, transparent: true, opacity: 0, blending: T.AdditiveBlending, depthWrite: false, toneMapped: false });
+})();
+function nameTag(text) {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 128; const x = c.getContext('2d');
+  x.font = 'italic 600 62px "Cormorant Garamond", "Iowan Old Style", Georgia, serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.shadowColor = 'rgba(13,26,32,0.95)'; x.shadowBlur = 9; x.shadowOffsetY = 2; x.fillStyle = '#f3ead9';
+  x.fillText(text, 256, 66, 492); x.fillText(text, 256, 66, 492);
+  const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; t.anisotropy = 4; return t;
+}
+function makeWalker(id) {
+  const g = new T.Group(), head = new T.Group();
+  const part = (geo, mat, parent, x, y, z) => { const m = new T.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; parent.add(m); return m; };
+  const w = { id, g, head, snaps: [], name: 'A walker', coat: 0, seen: false, greet: 0, x: 0, y: 0, z: 0, yaw: 0, speed: 0, phase: 0 };
+  w.body = part(walkerGeo.body, coatMats[0], g, 0, 0, 0);
+  w.armL = part(walkerGeo.arm, coatMats[0], g, -0.29, 1.46, 0); w.armR = part(walkerGeo.arm, coatMats[0], g, 0.29, 1.46, 0);
+  w.legL = part(walkerGeo.leg, lambert, g, -0.1, 0.84, 0); w.legR = part(walkerGeo.leg, lambert, g, 0.1, 0.84, 0);
+  head.position.set(0, 1.52, 0); g.add(head); part(walkerGeo.head, lambert, head, 0, 0, 0); w.hat = part(walkerGeo.hat, coatMats[0], head, 0, 0, 0);
+  const lamp = new T.Mesh(walkerGeo.lamp, lampMat); lamp.position.set(0, -0.7, -0.03); w.armR.add(lamp);   // lit by the same switch as the island's lamps
+  const glow = new T.Sprite(glowMat); glow.scale.setScalar(1.5); lamp.add(glow);
+  w.tag = new T.Sprite(new T.SpriteMaterial({ map: nameTag(w.name), transparent: true, depthWrite: false, toneMapped: false })); w.tag.position.y = 2.3; g.add(w.tag);
+  g.visible = false; scene.add(g); return w;
+}
+function getWalker(id) {
+  let w = walkers.get(id); if (w) return w;
+  if (typeof id !== 'string' || walkers.size >= MAX_SEEN) return null;
+  w = makeWalker(id); walkers.set(id, w);
+  const v = net.who && net.who.get(id); if (okWho(v)) setWho(w, v);
+  return w;
+}
+function setWho(w, v) {
+  if (!w) return; const name = cleanName(v.n) || 'A walker', coat = v.c % COATS.length;
+  if (coat !== w.coat) { w.coat = coat; w.body.material = w.armL.material = w.armR.material = w.hat.material = coatMats[coat]; }
+  if (name !== w.name) { w.name = name; w.tag.material.map.dispose(); w.tag.material.map = nameTag(name); w.tag.material.needsUpdate = true; }
+}
+function dropWalker(id, quiet) {
+  const w = walkers.get(id); if (!w) return;
+  walkers.delete(id); scene.remove(w.g); w.tag.material.map.dispose(); w.tag.material.dispose();
+  if (w.seen) { crowdChanged(); if (!quiet && mode !== 'intro') toast(w.name, 'has left'); }
+}
+
+// what may arrive
+const okWho = (v) => !!v && typeof v === 'object' && typeof v.n === 'string' && v.n.length <= 60 && Number.isInteger(v.c) && v.c >= 0 && v.c < 64;
+const okClock = (v) => Array.isArray(v) && v.length === 4 && Number.isFinite(v[0]) && Math.abs(v[0] - Date.now()) < 4e11 && Number.isInteger(v[1]) && v[1] >= 0 && v[1] < 1e9 && Number.isFinite(v[2]) && typeof v[3] === 'string' && v[3].length <= 60;
+function onPos(d, id) {
+  if (!Array.isArray(d) || d.length !== 5) return;
+  for (let i = 0; i < 5; i++) if (typeof d[i] !== 'number' || !Number.isFinite(d[i])) return;
+  const w = getWalker(id); if (!w) return;
+  const now = performance.now() / 1000, sn = { t: now, x: clamp(d[0], -400, 400), y: clamp(d[1], -3, 120), z: clamp(d[2], -400, 400), yaw: turn(d[3]), pitch: clamp(d[4], -1.5, 1.5) };
+  const prev = w.snaps[w.snaps.length - 1];
+  if (prev && Math.hypot(sn.x - prev.x, sn.z - prev.z) > 40) w.snaps.length = 0;   // too far for a step, so they are simply there now
+  w.snaps.push(sn); if (w.snaps.length > 12) w.snaps.shift();
+  if (!w.seen) { w.seen = true; w.x = sn.x; w.y = sn.y; w.z = sn.z; w.yaw = sn.yaw; w.g.visible = true; w.greet = now + 0.7; crowdChanged(); }
+}
+// Whichever clock has been moved on most often wins, and between equals the oldest one, so a newcomer falls in with the island's day and not the other way round.
+function takeClock(v) {
+  if (!(v[1] > clock.r || (v[1] === clock.r && v[2] < clock.c))) return;
+  const moved = v[1] > clock.r && performance.now() - net.joinedAt > 6000;
+  clock = { o: v[0], r: v[1], c: v[2], by: cleanName(v[3]) }; publishClock();
+  if (moved && mode !== 'intro') toast('Later', (clock.by || 'Someone') + ' moved the light on');
+}
+function publishClock() { if (net.clk) { try { net.clk.set([clock.o, clock.r, clock.c, clock.by]).catch(noop); } catch (e) { /* not in a room right now */ } } }
+
+function crowdChanged() {
+  let n = 0; for (const w of walkers.values()) if (w.seen) n++;
+  net.count = n; crowdEl.textContent = '';
+  if (net.status === 'off') { crowdEl.textContent = 'offline, walking alone'; crowdLine.textContent = 'Other walkers cannot be reached right now, so you have the island to yourself.'; return; }
+  if (n) { const b = document.createElement('b'); b.textContent = String(n); crowdEl.append(b, n === 1 ? ' other here' : ' others here'); }
+  else crowdEl.textContent = net.status === 'wait' ? 'looking for others' : 'no one else here';
+  crowdLine.textContent = n === 0 ? (net.status === 'wait' ? 'Looking for other walkers.' : 'No one else is here yet. Anyone who opens this link joins you.') : n === 1 ? 'One other walker is on the island.' : n + ' other walkers are on the island.';
+}
+function sendPos(target) {
+  if (!net.pos) return;
+  const d = [Math.round(pl.x * 100) / 100, Math.round(pl.y * 100) / 100, Math.round(pl.z * 100) / 100, Math.round(turn(pl.yaw) * 1000) / 1000, Math.round(pl.pitch * 100) / 100];
+  try { const p = net.pos.send(d, target ? { target } : undefined); if (p && p.catch) p.catch(noop); } catch (e) { /* nobody to tell yet */ }
+  if (!target) { net.sent = performance.now(); net.last = d; }
+}
+function announce() {   // called when you start walking: until then nobody sees you
+  if (!net.who) return;
+  try { net.who.set({ n: net.name, c: net.coat }).catch(noop); } catch (e) { /* not in a room right now */ }
+  sendPos();
+}
+// Ten times a second while you move, once a second while you stand still.
+function netTick() {
+  if (!net.pos || mode === 'intro' || !net.users) return;
+  const since = performance.now() - net.sent, L = net.last;
+  const changed = Math.abs(pl.x - L[0]) + Math.abs(pl.y - L[1]) + Math.abs(pl.z - L[2]) > 0.02 || Math.abs(turn(pl.yaw - L[3])) > 0.012 || Math.abs(pl.pitch - L[4]) > 0.03;
+  if ((changed && since >= 95) || since >= 1000) sendPos();
+}
+function join() {
+  let room;
+  try {
+    room = net.lib.joinRoom({ appId: APP_ID, identity: 'none', maxUsers: CAP }, roomName());   // 'none': every tab is its own walker, and nothing is stored
+    net.who = room.makeUserState('who', null, { maxBytes: 512, validate: (v) => v === null || okWho(v) });
+    net.clk = room.makeUserState('clock', null, { maxBytes: 512, validate: (v) => v === null || okClock(v) });
+    net.pos = room.makeAction('p');
+  } catch (e) { net.room = net.who = net.clk = net.pos = null; net.status = 'off'; crowdChanged(); return; }
+  net.room = room; net.status = 'on'; net.users = 0; net.joinedAt = performance.now();
+  net.who.onChange((v, c) => { if (!c.self && !c.removed && okWho(v)) setWho(getWalker(c.userId), v); }, { replay: true });
+  net.clk.onChange((v, c) => { if (!c.self && !c.removed && okClock(v)) takeClock(v); }, { replay: true });
+  net.pos.onMessage((d, c) => onPos(d, c && c.userId));
+  room.onUserJoin((c) => { net.users++; if (mode !== 'intro') sendPos(c.userId); }, { replay: true });
+  room.onUserLeave((c) => { net.users = Math.max(0, net.users - 1); dropWalker(c.userId); });
+  room.onError((err) => {
+    const code = err && err.code; net.errs.push(String(code)); if (net.errs.length > 12) net.errs.shift();
+    if (code === 'relay-failed' || code === 'identity-failed') { net.status = 'off'; crowdChanged(); }
+    // A full island turns you away at the door. If nobody at all let you in, try the next island along.
+    else if (code === 'room-full' && !net.fullT) net.fullT = setTimeout(() => { net.fullT = 0; if (net.room === room && net.shard < 8 && Object.keys(room.getPeers()).length === 0) hop(); }, 4000);
+  });
+  publishClock(); if (mode !== 'intro') announce(); crowdChanged();
+}
+function leaveRoom() {
+  const old = net.room; net.room = net.who = net.clk = net.pos = null; net.users = 0;
+  for (const id of Array.from(walkers.keys())) dropWalker(id, true);
+  return old ? Promise.resolve().then(() => old.leave()).catch(noop) : Promise.resolve();
+}
+function hop() { net.shard++; leaveRoom().then(join); }
+function netBoot() {
+  nameEl.value = storedName; nameEl.placeholder = guestName; crowdChanged();
+  let lib; try { lib = import(TRYSTERO); } catch (e) { lib = Promise.reject(e); }
+  lib.then((m) => { net.lib = m; join(); }, () => { net.status = 'off'; crowdChanged(); });
+  setInterval(netTick, 100);
+  // Say goodbye on the way out, so nobody is left looking at a walker who has gone. If the browser brings the page back, walk back in.
+  window.addEventListener('pagehide', leaveRoom);
+  window.addEventListener('pageshow', (e) => { if (e.persisted && net.lib && !net.room && net.status !== 'off') join(); });
+}
+// Where each walker is drawn lags a little behind the news of them, so there are always two reports to move between.
+let walkT = 0;
+function updateWalkers(dt) {
+  const now = performance.now() / 1000, rt = now - 0.16, el = walkT ? Math.min(0.5, now - walkT) : dt; walkT = now;
+  glowMat.opacity = lamps * 0.9;
+  for (const w of walkers.values()) {
+    if (!w.seen) continue;
+    const q = w.snaps; while (q.length > 2 && q[1].t <= rt) q.shift();
+    const a = q[0], b = q[1] || a, k = b.t > a.t ? clamp((rt - a.t) / (b.t - a.t), 0, 1) : 1;
+    const x = lerp(a.x, b.x, k), y = lerp(a.y, b.y, k), z = lerp(a.z, b.z, k);
+    w.speed += (Math.min(el > 0 ? Math.hypot(x - w.x, z - w.z) / el : 0, 12) - w.speed) * Math.min(1, 10 * el);
+    w.x = x; w.y = y; w.z = z; w.yaw = a.yaw + turn(b.yaw - a.yaw) * k;
+    w.g.position.set(x, y, z); w.g.rotation.y = w.yaw; w.head.rotation.x = lerp(a.pitch, b.pitch, k) * 0.7;
+    w.phase += w.speed * el * 2.3; const sw = Math.sin(w.phase) * Math.min(1, w.speed / 3.5) * 0.6;
+    w.legL.rotation.x = sw; w.legR.rotation.x = -sw; w.armL.rotation.x = -sw * 0.8; w.armR.rotation.x = sw * 0.35;
+    const d = Math.hypot(x - camera.position.x, y + 1.6 - camera.position.y, z - camera.position.z), ts = clamp(d * 0.032, 0.55, 3.4);
+    w.tag.scale.set(ts * 4, ts, 1); w.tag.position.y = 2.16 + ts * 0.4; w.tag.material.opacity = 1 - smooth(140, 190, d);
+    if (w.greet && now > w.greet) {
+      w.greet = 0;
+      if (mode !== 'intro') { const t0 = performance.now(); if (t0 - net.greeted < 3000) toast(net.count === 1 ? '1 other walker' : net.count + ' other walkers', 'on the island with you'); else toast(w.name, 'has arrived'); net.greeted = t0; }
+    }
   }
 }
 
@@ -788,9 +1022,10 @@ function movePlayer(dt) {
   for (const L of PLACES) if (!found[L.id] && Math.hypot(L.x - pl.x, L.z - pl.z) < L.r) { found[L.id] = true; writeFound(); toast(L.name, countFound() === PLACES.length ? 'all four found' : countFound() + ' of ' + PLACES.length + ' found'); }
 }
 function update(dt, t) {
-  // the day: an hour passes in a minute and a half, faster once it is dark
-  const adv = Math.min(skip, dt * 2.2); skip -= adv;
-  hour = (hour + adv + dt / 90 * (1 + night * 2.2)) % 24; setSky(hour);
+  // The day follows the shared clock. After someone moves the light on, or on meeting walkers who were here first, the sky runs to catch up.
+  const want = clockHour(), gap = ((want - hour + 36) % 24) - 12;
+  hour = Math.abs(gap) < 0.02 ? want : (hour + Math.sign(gap) * Math.min(Math.abs(gap), dt * Math.max(2.2, Math.abs(gap) * 1.4)) + 24) % 24; setSky(hour);
+  const wt = Date.now() / 1000 - 1.79e9;   // wall-clock seconds, for the things every walker should see in the same place
 
   if (mode === 'play') movePlayer(dt);
   else {
@@ -803,6 +1038,7 @@ function update(dt, t) {
       if (enterT >= 1) { mode = 'play'; camera.rotation.set(pl.pitch, pl.yaw, 0); }
     }
   }
+  updateWalkers(dt);
   const cx = camera.position.x, cz = camera.position.z;
   uTime.value = t; updateSea(t, cx, cz); updateGrass(cx, cz); updateFlowers(cx, cz);
   sky.position.copy(camera.position); stars.position.copy(camera.position);
@@ -812,8 +1048,8 @@ function update(dt, t) {
   clouds.mat.emissive.copy(skyU.uHor.value).lerp(skyU.uSunCol.value, 0.45).multiplyScalar(0.36 * (1 - night * 0.8));
   for (const c of clouds.list) { c.position.x += dt * 2.4; c.position.z += dt * 0.7; if (c.position.x > 1000) c.position.x -= 2000; if (c.position.z > 1000) c.position.z -= 2000; }
   for (const b of gulls) {
-    const a = b.ph + t * b.sp, sg = Math.sign(b.sp), tip = Math.sin(t * b.fl + b.ph) * 0.38;
-    b.m.position.set(P.light.x + Math.cos(a) * b.r, hLight + b.h + Math.sin(t * 0.4 + b.ph) * 3, P.light.z + Math.sin(a) * b.r);
+    const a = b.ph + wt * b.sp, sg = Math.sign(b.sp), tip = Math.sin(t * b.fl + b.ph) * 0.38;
+    b.m.position.set(P.light.x + Math.cos(a) * b.r, hLight + b.h + Math.sin(wt * 0.4 + b.ph) * 3, P.light.z + Math.sin(a) * b.r);
     b.m.rotation.y = Math.atan2(-Math.sin(a) * sg, Math.cos(a) * sg); b.m.visible = night < 0.7;
     b.arr[7] = tip; b.arr[16] = tip; b.g.attributes.position.needsUpdate = true;
   }
@@ -822,7 +1058,7 @@ function update(dt, t) {
 
   // lamps come on as the sun goes
   lampMat.color.lerpColors(lampOff, lampOn, lamps); winMat.color.lerpColors(winOff, winOn, lamps);
-  beam.rotation.y = t * 0.45; beamMat.opacity = 0.15 * night; lightLamp.intensity = 900 * lamps; pierLamp.intensity = 40 * lamps; doorLamp.intensity = 55 * lamps;
+  beam.rotation.y = wt * 0.45; beamMat.opacity = 0.15 * night; lightLamp.intensity = 900 * lamps; pierLamp.intensity = 40 * lamps; doorLamp.intensity = 55 * lamps;
   const fl = 1 + Math.sin(t * 13) * 0.12 + Math.sin(t * 23.7) * 0.08;
   fire.flames[0].scale.set(1, fl, 1); fire.flames[1].scale.set(1, 2 - fl, 1); fire.light.intensity = (14 + 60 * lamps) * fl;
 
@@ -844,7 +1080,10 @@ window.addEventListener('resize', resize);
 
 window.saltgrass = {
   player: pl, places: P, get mode() { return mode; },
-  get hour() { return hour; }, set hour(v) { hour = ((+v % 24) + 24) % 24; },
+  get hour() { return hour; }, set hour(v) { hour = ((+v % 24) + 24) % 24; setClock(hour, true); },
+  tell() { sendPos(); },
+  // who else is here, as this browser sees it
+  get net() { return { status: net.status, room: roomName(), name: net.name, coat: net.coat, users: net.users, errors: net.errs.slice(), clock: [clock.r, clock.by], walkers: Array.from(walkers.values()).map((w) => ({ name: w.name, coat: w.coat, seen: w.seen, x: +w.x.toFixed(2), y: +w.y.toFixed(2), z: +w.z.toFixed(2), speed: +w.speed.toFixed(2), reports: w.snaps.length })) }; },
   // stand somewhere, facing a compass bearing in degrees
   go(x, z, bearing) { pl.x = x; pl.z = z; pl.y = Math.max(groundAt(x, z, 99), SWIM); pl.eyeY = pl.y + 1.7; pl.vx = pl.vy = pl.vz = 0; if (bearing !== undefined) { pl.yaw = -bearing * Math.PI / 180; pl.pitch = 0; } }
 };
@@ -852,12 +1091,12 @@ window.saltgrass = {
 function start(saved) {
   if (saved && typeof saved.x === 'number' && typeof saved.z === 'number') {
     pl.x = saved.x; pl.z = saved.z; pl.yaw = saved.yaw || 0; pl.pitch = saved.pitch || 0; pl.y = Math.max(groundAt(pl.x, pl.z, 99), SWIM); pl.eyeY = pl.y + 1.7;
-    if (typeof saved.hour === 'number') hour = saved.hour; muted = !!saved.muted;
+    if (typeof saved.hour === 'number' && isFinite(saved.hour)) { hour = ((saved.hour % 24) + 24) % 24; setClock(hour, false); } muted = !!saved.muted;
     for (const id of saved.found || []) found[id] = true;
     startBtn.textContent = 'Keep walking';
   }
   if (window.claude && window.claude.hot && window.claude.hot.snapshot) window.claude.hot.snapshot(() => ({ x: pl.x, z: pl.z, yaw: pl.yaw, pitch: pl.pitch, hour, muted, found: PLACES.filter((L) => found[L.id]).map((L) => L.id) }));
-  setKeys(); writeFound(); fillCard(); resize(); setSky(hour);
+  setKeys(); writeFound(); fillCard(); resize(); setSky(hour); netBoot();
   let last = performance.now(), t = 0, slow = 0, frames = 0;
   window.saltgrass.stats = () => ({ msPerFrame: +cost.toFixed(2), drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles, pixelRatio });
   function frame(now) {
